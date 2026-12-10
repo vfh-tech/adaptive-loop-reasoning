@@ -109,9 +109,44 @@ Caps are ceilings, not quotas. Escalation preserves the total attempt count. The
 
 For upgrades, inspect the source revision, back up the old skill and replace only the ALR skill and managed rules block. Do not auto-upgrade from an unreviewed branch. For uninstall, remove only the identified ALR skill and managed block, preserving all unrelated content. Restore from backups only if it will not overwrite later user changes. Reload the host and confirm discovery no longer exposes the removed copy (including compatibility roots).
 
+## Empirical A/B benchmark evidence (DeepSeek + ALR)
+
+Controlled A/B evaluations were executed using an isolated bug-fixing benchmark harness (`opencode v2.5.1 --auto --archived`, fresh git workspace per case with original `.git` history stripped):
+
+- **Agent model:** `ollama/deepseek-v4.1-flash:1017-cloud` (local Ollama)
+- **Blind LLM judge:** `glm-5.3-flash:cloud` (`temperature=0`, comparing `ai_diff` against reference `answer_key.diff`)
+- **Ground-truth verification:** every generated `ai_diff` was applied to a clean copy of `buggy_repo` and verified with `python3 -m unittest`
+- **Scope:** `n=1` per condition across 6 multi-file Python cases (3 hard engineering bugs + 3 OWASP Top 10 A01–A10 security suites), `240s` timeout per case
+
+### Suite 1 — Hard Multi-File Engineering Bugs
+
+| Case | Control (Judge / Unit Test) | Control Time | `+ ALR` (Judge / Unit Test) | `+ ALR` Time |
+| --- | --- | ---: | --- | ---: |
+| `hard_ledger_idempotency` | `PASS` / `PASS` | `24.025s` | `PASS` / `PASS` | `25.972s` |
+| `hard_semver_resolver` | `FAIL` / `PASS` | `57.311s` | `PASS` / `PASS` | `64.747s` |
+| `hard_ttl_lru_cache` | `PASS` / `PASS` | `46.931s` | `PASS` / `PASS` | `29.183s` |
+| **Subtotal** | **2/3 (66.67%) / 3/3** | **`128.267s`** | **3/3 (100.0%) / 3/3** | **`119.902s` (-6.5%)** |
+
+### Suite 2 — OWASP Top 10 (A01–A10) Security Suite
+
+| Case | Control (Judge / Unit Test) | Control Time | `+ ALR` (Judge / Unit Test) | `+ ALR` Time |
+| --- | --- | ---: | --- | ---: |
+| `owasp_a01_a03_a10_web_api` (A01, A03, A10) | `PASS` / `PASS` | `30.247s` | `PASS` / `PASS` | `22.360s` |
+| `owasp_a02_a04_a07_auth` (A02, A04, A07) | `PASS` / `PASS` | `31.737s` | `PASS` / `PASS` | `23.504s` |
+| `owasp_a05_a06_a08_a09_platform` (A05, A06, A08, A09) | `PASS` / `PASS` | `33.221s` | `PASS` / `PASS` | `30.999s` |
+| **Subtotal** | **3/3 (100.0%) / 3/3** | **`95.205s`** | **3/3 (100.0%) / 3/3** | **`76.863s` (-19.3%)** |
+
+### Combined Observations (`ollama/deepseek-v4.1-flash:1017-cloud`)
+
+- **Blind Judge pass rate:** `5/6 (83.33%)` Control → **`6/6 (100.0%)`** with ALR.
+- **Ground-truth unit tests:** `6/6 (100.0%)` Control → **`6/6 (100.0%)`** with ALR.
+- **Total agent execution time:** `223.472s` Control → **`196.765s` (-12.0%)** with ALR.
+- **Qualitative improvements:** On `hard_semver_resolver`, ALR integrated 3-color DFS cycle detection with backtracking so cyclic higher versions backtrack to acyclic compatible versions (missed in Control). On OWASP cases, ALR produced tighter hardening (e.g., `PBKDF2-HMAC-SHA256` at `600,000` iterations vs `260,000` in Control, stricter CSP, and fail-closed empty-secret webhook handling).
+- **Model-dependence caveat:** Effectiveness depends on the base model's instruction-following and tool-use strength. In parallel hard-bug runs on `ollama/gemma4:31b-cloud` (2 rounds, `n=6` per condition), ALR added protocol overhead (`+39.9%` mean batch duration, `2` timeouts, `1` no-change) and scored `2/6 (33.33%)` on unit tests vs `3/6 (50.0%)` Control.
+
 ## Limitations and evaluation
 
-ALR is prompt-level guidance. It cannot guarantee that a model follows its loop cap, performs real verification, saves tokens, or improves benchmark scores. It does not implement a neural Loop Transformer, persistent memory service or runtime enforcement. Defaults (1/2/4 passes and two recent pass summaries) are design heuristics. The schema validates structure rather than semantic truth. Host-specific discovery paths were checked against documentation; live installation and cross-model benchmarking remain unverified. See the benchmark protocol before making performance claims.
+ALR is prompt-level guidance. It cannot guarantee that a model follows its loop cap, performs real verification, saves tokens, or improves benchmark scores. It does not implement a neural Loop Transformer, persistent memory service or runtime enforcement. Defaults (1/2/4 passes and two recent pass summaries) are design heuristics. The schema validates structure rather than semantic truth. Host-specific discovery paths were checked against documentation; initial A/B benchmarking is documented above while broader multi-run and multi-vendor cross-model benchmarking remains ongoing. See the benchmark protocol before making performance claims.
 
 Reference standard: [Agent Skills specification](https://agentskills.io/specification). No affiliation with Z.ai or the supported agent vendors is implied.
 
